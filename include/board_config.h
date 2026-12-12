@@ -9,7 +9,7 @@
 #define BUTTON_PIN 0
 #define BUTTON_BOOT 28
 
-#define CONFIG_TOUCH_CST816S 0
+#define CONFIG_TOUCH_CST816S 1
 
 #ifdef CONFIG_TOUCH_CST816S
 #define TP_INT 27
