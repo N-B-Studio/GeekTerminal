@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "display_hw.h"
+#include "button_input.h"
 
 // ============================================================
 // Configuration
@@ -37,6 +38,53 @@ struct AccessPoint
 };
 
 std::vector<AccessPoint> accessPoints;
+
+enum class Page
+{
+    Menu,
+    Scanner,
+    Detail,
+    Placeholder
+};
+
+Page currentPage = Page::Menu;
+
+ButtonInput nextButton(BUTTON_PIN);
+ButtonInput selectButton(BUTTON_BOOT);
+
+int menuIndex = 0;
+int selectedIndex = 0;
+int pageIndex = 0;
+
+constexpr int MENU_COUNT = 6;
+
+const char *menuItems[MENU_COUNT] =
+{
+    "WiFi Scanner",
+    "Channel Analyser",
+    "RSSI Tracker",
+    "Frame Monitor",
+    "Network Diagnostics",
+    "System / USB RPC"
+};
+
+lv_obj_t *menuScreen;
+lv_obj_t *scannerScreen;
+lv_obj_t *detailScreen;
+lv_obj_t *placeholderScreen;
+
+lv_obj_t *menuRows[MENU_COUNT];
+lv_obj_t *pageLabel;
+lv_obj_t *detailLabel;
+lv_obj_t *placeholderLabel;
+
+bool hasScanResults = false;
+bool scanFailed = false;
+
+void renderResults();
+void startScan();
+void showScanner();
+void updateScanStatus();
 
 int count24 = 0;
 int count5 = 0;
@@ -129,7 +177,8 @@ lv_obj_t *makeCard(
 
 void createScannerUI()
 {
-    lv_obj_t *screen = lv_screen_active();
+    scannerScreen = lv_screen_active();
+    lv_obj_t *screen = scannerScreen;
 
     lv_obj_set_style_bg_color(screen, COLOR_BG, 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
@@ -216,9 +265,15 @@ void createScannerUI()
         );
     }
 
+    pageLabel = makeLabel(
+        screen, "1/1", 267, 153, 50,
+        &lv_font_montserrat_12,
+        COLOR_CYAN
+    );
+
     statusLabel = makeLabel(
-        screen, "Initialising WiFi...",
-        6, 153, 308,
+        screen, "Ready",
+        6, 153, 255,
         &lv_font_montserrat_12,
         COLOR_GRAY
     );
@@ -230,6 +285,25 @@ void createScannerUI()
 
 void renderResults()
 {
+    int total = static_cast<int>(accessPoints.size());
+
+    if (total == 0)
+        selectedIndex = 0;
+    else
+        selectedIndex = std::max(
+            0, std::min(selectedIndex, total - 1)
+        );
+
+    pageIndex = selectedIndex / VISIBLE_ROWS;
+
+    int pages = std::max(
+        1, (total + VISIBLE_ROWS - 1) / VISIBLE_ROWS
+    );
+
+    lv_label_set_text_fmt(
+        pageLabel, "%d/%d", pageIndex + 1, pages
+    );
+
     lv_label_set_text_fmt(
         totalLabel, "%d",
         static_cast<int>(accessPoints.size())
@@ -245,7 +319,17 @@ void renderResults()
 
     for (int i = 0; i < VISIBLE_ROWS; i++)
     {
-        if (i >= static_cast<int>(accessPoints.size()))
+        int index = pageIndex * VISIBLE_ROWS + i;
+
+        lv_obj_set_style_bg_opa(
+            ssidLabels[i], LV_OPA_TRANSP, 0
+        );
+
+        lv_obj_set_style_text_color(
+            ssidLabels[i], COLOR_WHITE, 0
+        );
+
+        if (index >= static_cast<int>(accessPoints.size()))
         {
             lv_label_set_text(ssidLabels[i], "--");
             lv_label_set_text(bandLabels[i], "--");
@@ -254,7 +338,23 @@ void renderResults()
             continue;
         }
 
-        const AccessPoint &ap = accessPoints[i];
+        const AccessPoint &ap = accessPoints[index];
+
+        if (index == selectedIndex)
+        {
+            lv_obj_set_style_bg_color(
+                ssidLabels[i],
+                lv_color_hex(0x17392E), 0
+            );
+
+            lv_obj_set_style_bg_opa(
+                ssidLabels[i], LV_OPA_COVER, 0
+            );
+
+            lv_obj_set_style_text_color(
+                ssidLabels[i], COLOR_GREEN, 0
+            );
+        }
 
         bool is5GHz = ap.channel > 14;
 
@@ -297,10 +397,331 @@ void renderResults()
 // WiFi scanner
 // ============================================================
 
+
+// ============================================================
+// M2 Navigation
+// ============================================================
+
+lv_obj_t *createPage()
+{
+    lv_obj_t *screen = lv_obj_create(NULL);
+
+    lv_obj_set_style_bg_color(screen, COLOR_BG, 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(screen, 0, 0);
+
+    lv_obj_remove_flag(
+        screen, LV_OBJ_FLAG_SCROLLABLE
+    );
+
+    return screen;
+}
+
+void renderMenu()
+{
+    for (int i = 0; i < MENU_COUNT; i++)
+    {
+        bool active = i == menuIndex;
+
+        lv_obj_set_style_bg_color(
+            menuRows[i],
+            active ? lv_color_hex(0x17392E) : COLOR_CARD,
+            0
+        );
+
+        lv_obj_set_style_text_color(
+            menuRows[i],
+            active ? COLOR_GREEN : COLOR_WHITE,
+            0
+        );
+
+        lv_label_set_text_fmt(
+            menuRows[i],
+            "%s %s",
+            active ? ">" : " ",
+            menuItems[i]
+        );
+    }
+}
+
+void createMenuUI()
+{
+    menuScreen = createPage();
+
+    makeLabel(
+        menuScreen, "GEEK TERMINAL",
+        6, 3, 200,
+        &lv_font_montserrat_14,
+        COLOR_GREEN
+    );
+
+    makeLabel(
+        menuScreen, "MAIN MENU",
+        235, 4, 85,
+        &lv_font_montserrat_12,
+        COLOR_GRAY
+    );
+
+    for (int i = 0; i < MENU_COUNT; i++)
+    {
+        menuRows[i] = makeLabel(
+            menuScreen,
+            menuItems[i],
+            6, 24 + i * 21, 308,
+            &lv_font_montserrat_14,
+            COLOR_WHITE
+        );
+
+        lv_obj_set_style_bg_opa(
+            menuRows[i], LV_OPA_COVER, 0
+        );
+
+        lv_obj_set_style_radius(menuRows[i], 3, 0);
+        lv_obj_set_style_pad_left(menuRows[i], 5, 0);
+    }
+
+    makeLabel(
+        menuScreen, "BTN0: Next | BOOT: Select",
+        6, 153, 308,
+        &lv_font_montserrat_12,
+        COLOR_GRAY
+    );
+
+    renderMenu();
+}
+
+const char *authName(wifi_auth_mode_t auth)
+{
+    switch (auth)
+    {
+        case WIFI_AUTH_OPEN:
+            return "Open";
+        case WIFI_AUTH_WEP:
+            return "WEP";
+        case WIFI_AUTH_WPA_PSK:
+            return "WPA";
+        case WIFI_AUTH_WPA2_PSK:
+            return "WPA2";
+        case WIFI_AUTH_WPA_WPA2_PSK:
+            return "WPA/WPA2";
+        case WIFI_AUTH_WPA3_PSK:
+            return "WPA3";
+        case WIFI_AUTH_WPA2_WPA3_PSK:
+            return "WPA2/WPA3";
+        default:
+            return "Other";
+    }
+}
+
+void createDetailUI()
+{
+    detailScreen = createPage();
+
+    makeLabel(
+        detailScreen, "BSS DETAILS",
+        6, 3, 308,
+        &lv_font_montserrat_14,
+        COLOR_GREEN
+    );
+
+    detailLabel = makeLabel(
+        detailScreen, "",
+        6, 26, 308,
+        &lv_font_montserrat_14,
+        COLOR_WHITE
+    );
+
+    lv_label_set_long_mode(
+        detailLabel, LV_LABEL_LONG_WRAP
+    );
+
+    makeLabel(
+        detailScreen, "Hold BTN0: Back",
+        6, 153, 308,
+        &lv_font_montserrat_12,
+        COLOR_GRAY
+    );
+}
+
+void createPlaceholderUI()
+{
+    placeholderScreen = createPage();
+
+    placeholderLabel = makeLabel(
+        placeholderScreen, "",
+        6, 25, 308,
+        &lv_font_montserrat_20,
+        COLOR_GREEN
+    );
+
+    makeLabel(
+        placeholderScreen,
+        "Coming in a later milestone",
+        6, 70, 308,
+        &lv_font_montserrat_14,
+        COLOR_GRAY
+    );
+
+    makeLabel(
+        placeholderScreen,
+        "Hold BTN0: Back",
+        6, 153, 308,
+        &lv_font_montserrat_12,
+        COLOR_GRAY
+    );
+}
+
+void showMenu()
+{
+    currentPage = Page::Menu;
+    renderMenu();
+    lv_screen_load(menuScreen);
+}
+
+void showScanner()
+{
+    currentPage = Page::Scanner;
+
+    renderResults();
+    updateScanStatus();
+
+    lv_screen_load(scannerScreen);
+}
+
+void showDetail()
+{
+    if (accessPoints.empty())
+        return;
+
+    if (selectedIndex >=
+        static_cast<int>(accessPoints.size()))
+        return;
+
+    const AccessPoint &ap =
+        accessPoints[selectedIndex];
+
+    lv_label_set_text_fmt(
+        detailLabel,
+        "SSID: %s\n"
+        "BSSID: %s\n"
+        "Band: %s\n"
+        "Channel: %d\n"
+        "RSSI: %d dBm\n"
+        "Auth: %s (%d)",
+        ap.ssid.length()
+            ? ap.ssid.c_str() : "<hidden>",
+        ap.bssid.c_str(),
+        ap.channel > 14 ? "5 GHz" : "2.4 GHz",
+        (int)ap.channel,
+        (int)ap.rssi,
+        authName(ap.auth),
+        (int)ap.auth
+    );
+
+    currentPage = Page::Detail;
+    lv_screen_load(detailScreen);
+}
+
+void handleNext(ButtonEvent event)
+{
+    if (event == ButtonEvent::None)
+        return;
+
+    Serial.printf(
+        "[BTN0] %s\n",
+        event == ButtonEvent::ShortPress
+            ? "Short" : "Long"
+    );
+
+    if (event == ButtonEvent::LongPress)
+    {
+        if (currentPage == Page::Detail)
+            showScanner();
+        else
+            showMenu();
+
+        return;
+    }
+
+    if (currentPage == Page::Menu)
+    {
+        menuIndex = (menuIndex + 1) % MENU_COUNT;
+        renderMenu();
+    }
+    else if (currentPage == Page::Scanner &&
+             !accessPoints.empty())
+    {
+        selectedIndex =
+            (selectedIndex + 1) % accessPoints.size();
+
+        renderResults();
+    }
+}
+
+void handleSelect(ButtonEvent event)
+{
+    if (event == ButtonEvent::None)
+        return;
+
+    Serial.printf(
+        "[BOOT] %s\n",
+        event == ButtonEvent::ShortPress
+            ? "Short" : "Long"
+    );
+
+    if (event == ButtonEvent::LongPress)
+    {
+        if (currentPage == Page::Scanner ||
+            currentPage == Page::Detail)
+        {
+            showScanner();
+            startScan();
+        }
+
+        return;
+    }
+
+    if (currentPage == Page::Menu)
+    {
+        if (menuIndex == 0)
+        {
+            showScanner();
+
+            if (!hasScanResults && !scanning)
+                startScan();
+        }
+        else
+        {
+            lv_label_set_text(
+                placeholderLabel,
+                menuItems[menuIndex]
+            );
+
+            currentPage = Page::Placeholder;
+            lv_screen_load(placeholderScreen);
+        }
+    }
+    else if (currentPage == Page::Scanner)
+    {
+        // Do not open a detail page while its
+        // underlying scan results may change.
+        if (!scanning)
+            showDetail();
+    }
+}
+
+void updateButtons()
+{
+    handleNext(nextButton.update());
+    handleSelect(selectButton.update());
+}
+
+
 void finishScan(int16_t result)
 {
     scanning = false;
     scanFinishedAt = millis();
+    scanFailed = result < 0;
 
     if (result < 0)
     {
@@ -309,7 +730,7 @@ void finishScan(int16_t result)
         );
 
         lv_label_set_text(
-            statusLabel, "Scan failed. Retrying..."
+            statusLabel, "Failed | Hold BOOT to retry"
         );
 
         WiFi.scanDelete();
@@ -317,6 +738,10 @@ void finishScan(int16_t result)
     }
 
     accessPoints.clear();
+
+    hasScanResults = true;
+    selectedIndex = 0;
+    pageIndex = 0;
 
     count24 = 0;
     count5 = 0;
@@ -377,11 +802,7 @@ void finishScan(int16_t result)
 
     renderResults();
 
-    lv_label_set_text_fmt(
-        statusLabel,
-        "Done: %d BSS | Rescan in 10s",
-        result
-    );
+    updateScanStatus();
 }
 
 void startScan()
@@ -392,6 +813,7 @@ void startScan()
     WiFi.scanDelete();
 
     scanning = true;
+    scanFailed = false;
     scanStartedAt = millis();
 
     Serial.println("[WiFi] Starting async scan");
@@ -412,54 +834,56 @@ void startScan()
     }
 }
 
-void updateScanner()
-{
-    uint32_t now = millis();
 
+void updateScanStatus()
+{
     if (scanning)
     {
-        int16_t result = WiFi.scanComplete();
-
-        if (result != WIFI_SCAN_RUNNING)
-        {
-            finishScan(result);
-            return;
-        }
-
-        if (now - lastStatusUpdate >= 1000)
-        {
-            lastStatusUpdate = now;
-
-            lv_label_set_text_fmt(
-                statusLabel,
-                "Scanning... %lu s",
-                (unsigned long)((now - scanStartedAt) / 1000)
-            );
-        }
-
-        return;
+        lv_label_set_text_fmt(
+            statusLabel,
+            "Scanning... %lu s",
+            (unsigned long)(
+                (millis() - scanStartedAt) / 1000
+            )
+        );
     }
-
-    uint32_t elapsed = now - scanFinishedAt;
-
-    if (elapsed >= RESCAN_INTERVAL_MS)
+    else if (scanFailed)
     {
-        startScan();
+        lv_label_set_text(
+            statusLabel, "Failed | Hold BOOT to retry"
+        );
+    }
+    else if (hasScanResults)
+    {
+        lv_label_set_text(
+            statusLabel, "Hold BOOT: Rescan"
+        );
+    }
+    else
+    {
+        lv_label_set_text(statusLabel, "Ready");
+    }
+}
+
+void updateScanner()
+{
+    if (!scanning)
+        return;
+
+    int16_t result = WiFi.scanComplete();
+
+    if (result != WIFI_SCAN_RUNNING)
+    {
+        finishScan(result);
         return;
     }
+
+    uint32_t now = millis();
 
     if (now - lastStatusUpdate >= 1000)
     {
         lastStatusUpdate = now;
-
-        lv_label_set_text_fmt(
-            statusLabel,
-            "%d BSS | Rescan in %lu s",
-            static_cast<int>(accessPoints.size()),
-            (unsigned long)(
-                (RESCAN_INTERVAL_MS - elapsed + 999) / 1000
-            )
-        );
+        updateScanStatus();
     }
 }
 
@@ -486,6 +910,14 @@ void setup()
     lvgl_init();
 
     createScannerUI();
+    createMenuUI();
+    createDetailUI();
+    createPlaceholderUI();
+
+    nextButton.begin();
+    selectButton.begin();
+
+    showMenu();
 
     lv_timer_handler();
 
@@ -516,7 +948,7 @@ void setup()
 
     delay(100);
 
-    startScan();
+    Serial.println("[M2] Main menu ready");
 }
 
 void loop()
@@ -524,6 +956,7 @@ void loop()
     lv_timer_handler();
 
     updateScanner();
+    updateButtons();
 
     uint32_t now = millis();
 
