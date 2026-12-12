@@ -46,6 +46,7 @@ enum class Page
     Scanner,
     Detail,
     Channel,
+    Tracker,
     Placeholder
 };
 
@@ -943,6 +944,10 @@ void showDetail()
     lv_screen_load(detailScreen);
 }
 
+#include "rssi_tracker_ui.h"
+
+bool trackerSelectionMode = false;
+
 void handleNext(ButtonEvent event)
 {
     if (event == ButtonEvent::None)
@@ -956,10 +961,21 @@ void handleNext(ButtonEvent event)
 
     if (event == ButtonEvent::LongPress)
     {
-        if (currentPage == Page::Detail)
-            showScanner();
-        else
+        if (currentPage == Page::Tracker)
+        {
+            stopTracker();
+            trackerSelectionMode = false;
             showMenu();
+        }
+        else if (currentPage == Page::Detail)
+        {
+            showScanner();
+        }
+        else
+        {
+            trackerSelectionMode = false;
+            showMenu();
+        }
 
         return;
     }
@@ -997,6 +1013,12 @@ void handleSelect(ButtonEvent event)
 
     if (event == ButtonEvent::LongPress)
     {
+        if (currentPage == Page::Tracker)
+        {
+            toggleTrackerPause();
+            return;
+        }
+
         if (currentPage == Page::Channel)
         {
             startScan();
@@ -1017,6 +1039,7 @@ void handleSelect(ButtonEvent event)
     {
         if (menuIndex == 0)
         {
+            trackerSelectionMode = false;
             showScanner();
 
             if (!hasScanResults && !scanning)
@@ -1025,6 +1048,17 @@ void handleSelect(ButtonEvent event)
         else if (menuIndex == 1)
         {
             showChannel();
+        }
+        else if (menuIndex == 2)
+        {
+            trackerSelectionMode = true;
+
+            showScanner();
+
+            updateScanStatus();
+
+            if (!hasScanResults && !scanning)
+                startScan();
         }
         else
         {
@@ -1037,6 +1071,10 @@ void handleSelect(ButtonEvent event)
             lv_screen_load(placeholderScreen);
         }
     }
+    else if (currentPage == Page::Tracker)
+    {
+        toggleTrackerPause();
+    }
     else if (currentPage == Page::Channel)
     {
         startScan();
@@ -1045,8 +1083,13 @@ void handleSelect(ButtonEvent event)
     {
         // Do not open a detail page while its
         // underlying scan results may change.
-        if (!scanning)
-            showDetail();
+        if (!scanning && !trackerScanning)
+        {
+            if (trackerSelectionMode)
+                showTracker();
+            else
+                showDetail();
+        }
     }
 }
 
@@ -1154,7 +1197,8 @@ void finishScan(int16_t result)
 
 void startScan()
 {
-    if (scanning)
+    if (scanning || trackerScanning ||
+        trackerActive)
         return;
 
     WiFi.scanDelete();
@@ -1210,7 +1254,10 @@ void updateScanStatus()
     else if (hasScanResults)
     {
         lv_label_set_text(
-            statusLabel, "Hold BOOT: Rescan"
+            statusLabel,
+            trackerSelectionMode
+                ? "BOOT: Track selected BSS"
+                : "Hold BOOT: Rescan"
         );
     }
     else
@@ -1279,6 +1326,7 @@ void setup()
     createDetailUI();
     createPlaceholderUI();
     createChannelUI();
+    createTrackerUI();
 
     nextButton.begin();
     selectButton.begin();
@@ -1322,6 +1370,7 @@ void loop()
     lv_timer_handler();
 
     updateScanner();
+    updateTracker();
     updateButtons();
 
     uint32_t now = millis();
