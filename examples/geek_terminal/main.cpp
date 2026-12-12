@@ -49,6 +49,7 @@ enum class Page
     Tracker,
     Frame,
     Diagnostics,
+    Rpc,
     Placeholder
 };
 
@@ -949,6 +950,7 @@ void showDetail()
 #include "rssi_tracker_ui.h"
 #include "frame_monitor_ui.h"
 #include "network_diagnostics_ui.h"
+#include "usb_rpc.h"
 
 bool trackerSelectionMode = false;
 
@@ -1106,6 +1108,10 @@ void handleSelect(ButtonEvent event)
         else if (menuIndex == 4)
         {
             showDiagnostics();
+        }
+        else if (menuIndex == 5)
+        {
+            showRpcUI();
         }
         else
         {
@@ -1385,6 +1391,7 @@ void setup()
     createTrackerUI();
     createFrameUI();
     createDiagnosticsUI();
+    createRpcUI();
 
     nextButton.begin();
     selectButton.begin();
@@ -1431,6 +1438,8 @@ void loop()
     updateTracker();
     updateFrameMonitor();
     updateDiagnostics();
+    updateUsbRpc();
+    updateRpcUI();
     updateButtons();
 
     uint32_t now = millis();
