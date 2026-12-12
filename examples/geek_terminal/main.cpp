@@ -6,6 +6,7 @@
 
 #include "display_hw.h"
 #include "button_input.h"
+#include "channel_analyser.h"
 
 // ============================================================
 // Configuration
@@ -44,6 +45,7 @@ enum class Page
     Menu,
     Scanner,
     Detail,
+    Channel,
     Placeholder
 };
 
@@ -72,6 +74,18 @@ lv_obj_t *menuScreen;
 lv_obj_t *scannerScreen;
 lv_obj_t *detailScreen;
 lv_obj_t *placeholderScreen;
+lv_obj_t *channelScreen;
+lv_obj_t *channelBandLabel;
+lv_obj_t *channelSummaryLabel;
+lv_obj_t *channelStatusLabel;
+lv_obj_t *channelChart;
+
+ChannelAnalyser analyser;
+
+bool channelBand5 = false;
+
+void renderChannel();
+void showChannel();
 
 lv_obj_t *menuRows[MENU_COUNT];
 lv_obj_t *pageLabel;
@@ -571,6 +585,313 @@ void createPlaceholderUI()
     );
 }
 
+
+// ============================================================
+// M3 Channel Analyser
+// ============================================================
+
+void createChannelUI()
+{
+    channelScreen = createPage();
+
+    makeLabel(
+        channelScreen, "CHANNEL ANALYSER",
+        6, 3, 220,
+        &lv_font_montserrat_14,
+        COLOR_GREEN
+    );
+
+    channelBandLabel = makeLabel(
+        channelScreen, "2.4 GHz",
+        245, 4, 75,
+        &lv_font_montserrat_12,
+        COLOR_CYAN
+    );
+
+    channelChart = lv_obj_create(channelScreen);
+
+    lv_obj_set_pos(channelChart, 5, 23);
+    lv_obj_set_size(channelChart, 310, 100);
+
+    lv_obj_set_style_bg_color(
+        channelChart, COLOR_CARD, 0
+    );
+
+    lv_obj_set_style_bg_opa(
+        channelChart, LV_OPA_COVER, 0
+    );
+
+    lv_obj_set_style_border_width(
+        channelChart, 0, 0
+    );
+
+    lv_obj_set_style_pad_all(
+        channelChart, 0, 0
+    );
+
+    lv_obj_remove_flag(
+        channelChart, LV_OBJ_FLAG_SCROLLABLE
+    );
+
+    channelSummaryLabel = makeLabel(
+        channelScreen, "",
+        6, 125, 308,
+        &lv_font_montserrat_12,
+        COLOR_WHITE
+    );
+
+    channelStatusLabel = makeLabel(
+        channelScreen, "",
+        6, 139, 308,
+        &lv_font_montserrat_12,
+        COLOR_CYAN
+    );
+
+    makeLabel(
+        channelScreen,
+        "BTN0:Band BOOT:Scan Hold0:Back",
+        6, 154, 308,
+        &lv_font_montserrat_12,
+        COLOR_GRAY
+    );
+}
+
+void renderChannel()
+{
+    analyser.reset();
+
+    for (const auto &ap : accessPoints)
+        analyser.add(ap.channel, ap.rssi);
+
+    lv_label_set_text(
+        channelBandLabel,
+        channelBand5 ? "5 GHz" : "2.4 GHz"
+    );
+
+    lv_obj_clean(channelChart);
+
+    std::vector<int> visibleChannels;
+
+    if (!channelBand5)
+    {
+        for (int ch = 1; ch <= 13; ch++)
+            visibleChannels.push_back(ch);
+    }
+    else
+    {
+        // Show detected 5 GHz primary channels.
+        for (int ch = 15;
+             ch <= ChannelAnalyser::MAX_CHANNEL;
+             ch++)
+        {
+            if (analyser.channels[ch].count > 0)
+                visibleChannels.push_back(ch);
+        }
+    }
+
+    int maxCount = 1;
+
+    for (int ch : visibleChannels)
+    {
+        maxCount = std::max(
+            maxCount,
+            analyser.channels[ch].count
+        );
+    }
+
+    int count = visibleChannels.size();
+
+    if (count == 0)
+    {
+        makeLabel(
+            channelChart,
+            "No detected channels",
+            10, 40, 290,
+            &lv_font_montserrat_14,
+            COLOR_GRAY
+        );
+    }
+    else if (count > 15)
+    {
+        makeLabel(
+            channelChart,
+            "Too many channels - see serial",
+            8, 40, 294,
+            &lv_font_montserrat_12,
+            COLOR_GRAY
+        );
+    }
+    else
+    {
+        int slot = 300 / count;
+
+        for (int i = 0; i < count; i++)
+        {
+            int ch = visibleChannels[i];
+            int n = analyser.channels[ch].count;
+
+            int height = n * 64 / maxCount;
+
+            if (height < 1)
+                height = 1;
+
+            int x = 5 + i * slot;
+
+            lv_obj_t *bar =
+                lv_obj_create(channelChart);
+
+            lv_obj_set_pos(
+                bar, x + 2, 79 - height
+            );
+
+            lv_obj_set_size(
+                bar, slot - 4, height
+            );
+
+            lv_obj_set_style_bg_color(
+                bar,
+                n == maxCount
+                    ? COLOR_YELLOW : COLOR_CYAN,
+                0
+            );
+
+            lv_obj_set_style_bg_opa(
+                bar, LV_OPA_COVER, 0
+            );
+
+            lv_obj_set_style_border_width(
+                bar, 0, 0
+            );
+
+            lv_obj_set_style_radius(bar, 2, 0);
+
+            lv_obj_remove_flag(
+                bar, LV_OBJ_FLAG_SCROLLABLE
+            );
+
+            lv_obj_t *value = makeLabel(
+                channelChart, "",
+                x, 64 - height, slot,
+                &lv_font_montserrat_12,
+                COLOR_WHITE
+            );
+
+            lv_label_set_text_fmt(
+                value, "%d", n
+            );
+
+            lv_obj_set_style_text_align(
+                value, LV_TEXT_ALIGN_CENTER, 0
+            );
+
+            lv_obj_t *label = makeLabel(
+                channelChart, "",
+                x, 83, slot,
+                &lv_font_montserrat_12,
+                COLOR_GRAY
+            );
+
+            lv_label_set_text_fmt(
+                label, "%d", ch
+            );
+
+            lv_obj_set_style_text_align(
+                label, LV_TEXT_ALIGN_CENTER, 0
+            );
+        }
+    }
+
+    lv_label_set_text_fmt(
+        channelSummaryLabel,
+        "BSS: %d | Peak CH: %d",
+        analyser.total(channelBand5),
+        analyser.busiest(channelBand5)
+    );
+
+    if (scanning)
+    {
+        lv_label_set_text(
+            channelStatusLabel, "Scanning..."
+        );
+    }
+    else if (scanFailed)
+    {
+        lv_label_set_text(
+            channelStatusLabel,
+            "Scan failed - BOOT to retry"
+        );
+    }
+    else if (!hasScanResults)
+    {
+        lv_label_set_text(
+            channelStatusLabel, "No scan results"
+        );
+    }
+    else if (!channelBand5 &&
+             analyser.total(false) > 0)
+    {
+        lv_label_set_text_fmt(
+            channelStatusLabel,
+            "Low overlap candidate: CH %d",
+            analyser.preferredChannel24()
+        );
+    }
+    else
+    {
+        lv_label_set_text(
+            channelStatusLabel,
+            "BSS count, not airtime"
+        );
+    }
+
+    Serial.printf(
+        "\n[Channel] Band: %s\n",
+        channelBand5 ? "5 GHz" : "2.4 GHz"
+    );
+
+    Serial.println("CH | BSS | Strongest RSSI");
+
+    for (int ch : visibleChannels)
+    {
+        const auto &stats = analyser.channels[ch];
+
+        if (stats.count == 0)
+            Serial.printf("%3d | 0 | N/A\n", ch);
+        else
+            Serial.printf(
+                "%3d | %d | %d dBm\n",
+                ch,
+                stats.count,
+                stats.strongestRssi
+            );
+    }
+
+    if (!channelBand5)
+    {
+        for (int ch : {1, 6, 11})
+        {
+            Serial.printf(
+                "CH %d overlap score: %.2f\n",
+                ch,
+                analyser.overlapScore24(ch)
+            );
+        }
+    }
+}
+
+void showChannel()
+{
+    currentPage = Page::Channel;
+
+    renderChannel();
+
+    lv_screen_load(channelScreen);
+
+    if (!hasScanResults && !scanning)
+        startScan();
+}
+
+
 void showMenu()
 {
     currentPage = Page::Menu;
@@ -648,6 +969,11 @@ void handleNext(ButtonEvent event)
         menuIndex = (menuIndex + 1) % MENU_COUNT;
         renderMenu();
     }
+    else if (currentPage == Page::Channel)
+    {
+        channelBand5 = !channelBand5;
+        renderChannel();
+    }
     else if (currentPage == Page::Scanner &&
              !accessPoints.empty())
     {
@@ -671,6 +997,12 @@ void handleSelect(ButtonEvent event)
 
     if (event == ButtonEvent::LongPress)
     {
+        if (currentPage == Page::Channel)
+        {
+            startScan();
+            return;
+        }
+
         if (currentPage == Page::Scanner ||
             currentPage == Page::Detail)
         {
@@ -690,6 +1022,10 @@ void handleSelect(ButtonEvent event)
             if (!hasScanResults && !scanning)
                 startScan();
         }
+        else if (menuIndex == 1)
+        {
+            showChannel();
+        }
         else
         {
             lv_label_set_text(
@@ -700,6 +1036,10 @@ void handleSelect(ButtonEvent event)
             currentPage = Page::Placeholder;
             lv_screen_load(placeholderScreen);
         }
+    }
+    else if (currentPage == Page::Channel)
+    {
+        startScan();
     }
     else if (currentPage == Page::Scanner)
     {
@@ -734,6 +1074,10 @@ void finishScan(int16_t result)
         );
 
         WiFi.scanDelete();
+
+        if (currentPage == Page::Channel)
+            renderChannel();
+
         return;
     }
 
@@ -803,6 +1147,9 @@ void finishScan(int16_t result)
     renderResults();
 
     updateScanStatus();
+
+    if (currentPage == Page::Channel)
+        renderChannel();
 }
 
 void startScan()
@@ -815,6 +1162,13 @@ void startScan()
     scanning = true;
     scanFailed = false;
     scanStartedAt = millis();
+
+    if (currentPage == Page::Channel)
+    {
+        lv_label_set_text(
+            channelStatusLabel, "Scanning..."
+        );
+    }
 
     Serial.println("[WiFi] Starting async scan");
 
@@ -884,6 +1238,17 @@ void updateScanner()
     {
         lastStatusUpdate = now;
         updateScanStatus();
+
+        if (currentPage == Page::Channel)
+        {
+            lv_label_set_text_fmt(
+                channelStatusLabel,
+                "Scanning... %lu s",
+                (unsigned long)(
+                    (now - scanStartedAt) / 1000
+                )
+            );
+        }
     }
 }
 
@@ -913,6 +1278,7 @@ void setup()
     createMenuUI();
     createDetailUI();
     createPlaceholderUI();
+    createChannelUI();
 
     nextButton.begin();
     selectButton.begin();
