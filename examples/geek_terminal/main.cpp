@@ -48,6 +48,7 @@ enum class Page
     Channel,
     Tracker,
     Frame,
+    Diagnostics,
     Placeholder
 };
 
@@ -947,6 +948,7 @@ void showDetail()
 
 #include "rssi_tracker_ui.h"
 #include "frame_monitor_ui.h"
+#include "network_diagnostics_ui.h"
 
 bool trackerSelectionMode = false;
 
@@ -963,7 +965,17 @@ void handleNext(ButtonEvent event)
 
     if (event == ButtonEvent::LongPress)
     {
-        if (currentPage == Page::Frame)
+        if (currentPage == Page::Diagnostics)
+        {
+            if (!diagRunning.load())
+                showMenu();
+            else
+                lv_label_set_text(
+                    diagStatus,
+                    "Wait for tests to finish"
+                );
+        }
+        else if (currentPage == Page::Frame)
         {
             if (stopFrameMonitor())
                 showMenu();
@@ -991,6 +1003,10 @@ void handleNext(ButtonEvent event)
     {
         menuIndex = (menuIndex + 1) % MENU_COUNT;
         renderMenu();
+    }
+    else if (currentPage == Page::Diagnostics)
+    {
+        toggleDiagnosticsPage();
     }
     else if (currentPage == Page::Frame)
     {
@@ -1024,6 +1040,12 @@ void handleSelect(ButtonEvent event)
 
     if (event == ButtonEvent::LongPress)
     {
+        if (currentPage == Page::Diagnostics)
+        {
+            startDiagnostics();
+            return;
+        }
+
         if (currentPage == Page::Frame)
         {
             toggleFrameMode();
@@ -1081,6 +1103,10 @@ void handleSelect(ButtonEvent event)
         {
             showFrameMonitor();
         }
+        else if (menuIndex == 4)
+        {
+            showDiagnostics();
+        }
         else
         {
             lv_label_set_text(
@@ -1091,6 +1117,10 @@ void handleSelect(ButtonEvent event)
             currentPage = Page::Placeholder;
             lv_screen_load(placeholderScreen);
         }
+    }
+    else if (currentPage == Page::Diagnostics)
+    {
+        startDiagnostics();
     }
     else if (currentPage == Page::Frame)
     {
@@ -1223,7 +1253,8 @@ void finishScan(int16_t result)
 void startScan()
 {
     if (scanning || trackerScanning ||
-        trackerActive || frameMonitor.active())
+        trackerActive || frameMonitor.active() ||
+        diagRunning.load())
         return;
 
     WiFi.scanDelete();
@@ -1353,6 +1384,7 @@ void setup()
     createChannelUI();
     createTrackerUI();
     createFrameUI();
+    createDiagnosticsUI();
 
     nextButton.begin();
     selectButton.begin();
@@ -1398,6 +1430,7 @@ void loop()
     updateScanner();
     updateTracker();
     updateFrameMonitor();
+    updateDiagnostics();
     updateButtons();
 
     uint32_t now = millis();
