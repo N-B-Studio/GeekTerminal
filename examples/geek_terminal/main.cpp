@@ -47,6 +47,7 @@ enum class Page
     Detail,
     Channel,
     Tracker,
+    Frame,
     Placeholder
 };
 
@@ -945,6 +946,7 @@ void showDetail()
 }
 
 #include "rssi_tracker_ui.h"
+#include "frame_monitor_ui.h"
 
 bool trackerSelectionMode = false;
 
@@ -961,7 +963,12 @@ void handleNext(ButtonEvent event)
 
     if (event == ButtonEvent::LongPress)
     {
-        if (currentPage == Page::Tracker)
+        if (currentPage == Page::Frame)
+        {
+            if (stopFrameMonitor())
+                showMenu();
+        }
+        else if (currentPage == Page::Tracker)
         {
             stopTracker();
             trackerSelectionMode = false;
@@ -984,6 +991,10 @@ void handleNext(ButtonEvent event)
     {
         menuIndex = (menuIndex + 1) % MENU_COUNT;
         renderMenu();
+    }
+    else if (currentPage == Page::Frame)
+    {
+        nextFrameChannel();
     }
     else if (currentPage == Page::Channel)
     {
@@ -1013,6 +1024,12 @@ void handleSelect(ButtonEvent event)
 
     if (event == ButtonEvent::LongPress)
     {
+        if (currentPage == Page::Frame)
+        {
+            toggleFrameMode();
+            return;
+        }
+
         if (currentPage == Page::Tracker)
         {
             toggleTrackerPause();
@@ -1060,6 +1077,10 @@ void handleSelect(ButtonEvent event)
             if (!hasScanResults && !scanning)
                 startScan();
         }
+        else if (menuIndex == 3)
+        {
+            showFrameMonitor();
+        }
         else
         {
             lv_label_set_text(
@@ -1070,6 +1091,10 @@ void handleSelect(ButtonEvent event)
             currentPage = Page::Placeholder;
             lv_screen_load(placeholderScreen);
         }
+    }
+    else if (currentPage == Page::Frame)
+    {
+        toggleFrameMonitor();
     }
     else if (currentPage == Page::Tracker)
     {
@@ -1198,7 +1223,7 @@ void finishScan(int16_t result)
 void startScan()
 {
     if (scanning || trackerScanning ||
-        trackerActive)
+        trackerActive || frameMonitor.active())
         return;
 
     WiFi.scanDelete();
@@ -1327,6 +1352,7 @@ void setup()
     createPlaceholderUI();
     createChannelUI();
     createTrackerUI();
+    createFrameUI();
 
     nextButton.begin();
     selectButton.begin();
@@ -1371,6 +1397,7 @@ void loop()
 
     updateScanner();
     updateTracker();
+    updateFrameMonitor();
     updateButtons();
 
     uint32_t now = millis();
